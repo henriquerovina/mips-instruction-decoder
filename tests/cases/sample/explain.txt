@@ -1,0 +1,59 @@
+0x00000000  20020005  addi $2, $0, 5
+    I-type   opcode=0x08 rs=0 rt=2 imm=0x0005 (5)
+    bits     001000 00000 00010 0000000000000101
+    class    arithmetic
+    reads    $0
+    writes   $2
+
+0x00000004  20030000  addi $3, $0, 0
+    I-type   opcode=0x08 rs=0 rt=3 imm=0x0000 (0)
+    bits     001000 00000 00011 0000000000000000
+    class    arithmetic
+    reads    $0
+    writes   $3
+
+0x00000008  00431020  add $2, $2, $3
+    R-type   opcode=0x00 rs=2 rt=3 rd=2 shamt=0 funct=0x20
+    bits     000000 00010 00011 00010 00000 100000
+    class    arithmetic
+    reads    $2 $3
+    writes   $2
+
+0x0000000C  14600001  bne $3, $0, 0x00000014
+    I-type   opcode=0x05 rs=3 rt=0 imm=0x0001 (1)
+    bits     000101 00011 00000 0000000000000001
+    class    branch/jump
+    reads    $3 $0
+    writes   none
+    outcome  not taken: next PC 0x00000010 is PC+4
+
+0x00000010  0800001C  j 0x00000070
+    J-type   opcode=0x02 target=0x000001C
+    bits     000010 00000000000000000000011100
+    class    branch/jump
+    reads    none
+    writes   none
+    outcome  taken forward: next PC 0x0000001C is past PC+4 (0x00000014)
+
+0x0000001C  8C040000  lw $4, 0($0)
+    I-type   opcode=0x23 rs=0 rt=4 imm=0x0000 (0)
+    bits     100011 00000 00100 0000000000000000
+    class    load
+    reads    $0
+    writes   $4
+
+0x00000020  AC050004  sw $5, 4($0)
+    I-type   opcode=0x2B rs=0 rt=5 imm=0x0004 (4)
+    bits     101011 00000 00101 0000000000000100
+    class    store
+    reads    $0 $5
+    writes   none
+
+0x00000024  08000000  j 0x00000000
+    J-type   opcode=0x02 target=0x0000000
+    bits     000010 00000000000000000000000000
+    class    branch/jump
+    reads    none
+    writes   none
+    outcome  unknown (end of trace)
+

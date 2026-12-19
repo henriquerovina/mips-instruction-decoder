@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 
 /* ---------- Decoding ---------- */
 
@@ -114,15 +115,207 @@ static Decoded decode(uint32_t instr) {
     return d;
 }
 
+/* ---------- Explain mode (--explain) ---------- */
+
+static const char *rtype_name(uint32_t f) {
+    switch (f) {
+        case 0x00: return "sll";   case 0x02: return "srl";   case 0x03: return "sra";
+        case 0x04: return "sllv";  case 0x06: return "srlv";  case 0x07: return "srav";
+        case 0x08: return "jr";    case 0x09: return "jalr";
+        case 0x0C: return "syscall"; case 0x0D: return "break";
+        case 0x10: return "mfhi";  case 0x11: return "mthi";
+        case 0x12: return "mflo";  case 0x13: return "mtlo";
+        case 0x18: return "mult";  case 0x19: return "multu";
+        case 0x1A: return "div";   case 0x1B: return "divu";
+        case 0x20: return "add";   case 0x21: return "addu";
+        case 0x22: return "sub";   case 0x23: return "subu";
+        case 0x24: return "and";   case 0x25: return "or";
+        case 0x26: return "xor";   case 0x27: return "nor";
+        case 0x2A: return "slt";   case 0x2B: return "sltu";
+        default:   return NULL;
+    }
+}
+
+static const char *itype_name(uint32_t op) {
+    switch (op) {
+        case 0x04: return "beq";   case 0x05: return "bne";
+        case 0x06: return "blez";  case 0x07: return "bgtz";
+        case 0x08: return "addi";  case 0x09: return "addiu";
+        case 0x0A: return "slti";  case 0x0B: return "sltiu";
+        case 0x0C: return "andi";  case 0x0D: return "ori";   case 0x0E: return "xori";
+        case 0x0F: return "lui";
+        case 0x20: return "lb";    case 0x21: return "lh";    case 0x22: return "lwl";
+        case 0x23: return "lw";    case 0x24: return "lbu";   case 0x25: return "lhu";
+        case 0x26: return "lwr";
+        case 0x28: return "sb";    case 0x29: return "sh";    case 0x2A: return "swl";
+        case 0x2B: return "sw";    case 0x2E: return "swr";
+        case 0x30: return "ll";    case 0x38: return "sc";
+        default:   return NULL;
+    }
+}
+
+static const char *regimm_name(uint32_t rt) {
+    switch (rt) {
+        case 0x00: return "bltz";   case 0x01: return "bgez";
+        case 0x10: return "bltzal"; case 0x11: return "bgezal";
+        default:   return NULL;
+    }
+}
+
+/* Assembly text for one instruction, e.g. "add $2, $2, $3". */
+static void mnemonic(const Decoded *d, uint32_t pc, char *buf, size_t n) {
+    int32_t simm = (int16_t)d->imm;
+    uint32_t btarget = pc + 4 + (uint32_t)(simm * 4);
+    const char *name;
+
+    if (d->type == TYPE_J) {
+        uint32_t addr = ((pc + 4) & 0xF0000000u) | (d->target << 2);
+        snprintf(buf, n, "%s 0x%08X", d->op == 2 ? "j" : "jal", addr);
+        return;
+    }
+
+    if (d->type == TYPE_R) {
+        if (d->funct == 0 && d->rs == 0 && d->rt == 0 && d->rd == 0 && d->shamt == 0) {
+            snprintf(buf, n, "nop");
+            return;
+        }
+        name = rtype_name(d->funct);
+        if (!name) { snprintf(buf, n, "unknown (R-type funct 0x%02X)", d->funct); return; }
+        switch (d->funct) {
+            case 0x00: case 0x02: case 0x03:
+                snprintf(buf, n, "%s $%u, $%u, %u", name, d->rd, d->rt, d->shamt); break;
+            case 0x04: case 0x06: case 0x07:
+                snprintf(buf, n, "%s $%u, $%u, $%u", name, d->rd, d->rt, d->rs); break;
+            case 0x08: case 0x11: case 0x13:
+                snprintf(buf, n, "%s $%u", name, d->rs); break;
+            case 0x09:
+                snprintf(buf, n, "%s $%u, $%u", name, d->rd, d->rs); break;
+            case 0x0C: case 0x0D:
+                snprintf(buf, n, "%s", name); break;
+            case 0x10: case 0x12:
+                snprintf(buf, n, "%s $%u", name, d->rd); break;
+            case 0x18: case 0x19: case 0x1A: case 0x1B:
+                snprintf(buf, n, "%s $%u, $%u", name, d->rs, d->rt); break;
+            default:
+                snprintf(buf, n, "%s $%u, $%u, $%u", name, d->rd, d->rs, d->rt); break;
+        }
+        return;
+    }
+
+    if (d->op == 0x01) {
+        name = regimm_name(d->rt);
+        if (!name) { snprintf(buf, n, "unknown (REGIMM rt 0x%02X)", d->rt); return; }
+        snprintf(buf, n, "%s $%u, 0x%08X", name, d->rs, btarget);
+        return;
+    }
+
+    name = itype_name(d->op);
+    if (!name) { snprintf(buf, n, "unknown (opcode 0x%02X)", d->op); return; }
+    switch (d->op) {
+        case 0x04: case 0x05:
+            snprintf(buf, n, "%s $%u, $%u, 0x%08X", name, d->rs, d->rt, btarget); break;
+        case 0x06: case 0x07:
+            snprintf(buf, n, "%s $%u, 0x%08X", name, d->rs, btarget); break;
+        case 0x08: case 0x09: case 0x0A: case 0x0B:
+            snprintf(buf, n, "%s $%u, $%u, %d", name, d->rt, d->rs, simm); break;
+        case 0x0C: case 0x0D: case 0x0E:
+            snprintf(buf, n, "%s $%u, $%u, 0x%X", name, d->rt, d->rs, d->imm); break;
+        case 0x0F:
+            snprintf(buf, n, "%s $%u, 0x%X", name, d->rt, d->imm); break;
+        default:  /* loads and stores */
+            snprintf(buf, n, "%s $%u, %d($%u)", name, d->rt, simm, d->rs); break;
+    }
+}
+
+/* Writes the low `width` bits of `value` as binary, most significant first. */
+static char *bits(char *dst, uint32_t value, int width) {
+    for (int i = 0; i < width; i++) dst[i] = ((value >> (width - 1 - i)) & 1) ? '1' : '0';
+    dst[width] = '\0';
+    return dst;
+}
+
+static void explain(FILE *f, uint32_t pc, uint32_t instr, const Decoded *d) {
+    char text[64], b1[40], b2[40], b3[40], b4[40], b5[40], b6[40];
+
+    mnemonic(d, pc, text, sizeof text);
+    fprintf(f, "0x%08X  %08X  %s\n", pc, instr, text);
+
+    bits(b1, d->op, 6);
+    if (d->type == TYPE_R) {
+        fprintf(f, "    R-type   opcode=0x%02X rs=%u rt=%u rd=%u shamt=%u funct=0x%02X\n",
+                d->op, d->rs, d->rt, d->rd, d->shamt, d->funct);
+        fprintf(f, "    bits     %s %s %s %s %s %s\n", b1, bits(b2, d->rs, 5), bits(b3, d->rt, 5),
+                bits(b4, d->rd, 5), bits(b5, d->shamt, 5), bits(b6, d->funct, 6));
+    } else if (d->type == TYPE_I) {
+        fprintf(f, "    I-type   opcode=0x%02X rs=%u rt=%u imm=0x%04X (%d)\n",
+                d->op, d->rs, d->rt, d->imm, (int)(int16_t)d->imm);
+        fprintf(f, "    bits     %s %s %s %s\n", b1, bits(b2, d->rs, 5), bits(b3, d->rt, 5),
+                bits(b4, d->imm, 16));
+    } else {
+        fprintf(f, "    J-type   opcode=0x%02X target=0x%07X\n", d->op, d->target);
+        fprintf(f, "    bits     %s %s\n", b1, bits(b2, d->target, 26));
+    }
+
+    const char *cls = d->is_load ? "load" : d->is_store ? "store" : d->is_arith ? "arithmetic"
+                    : d->is_ctrl ? "branch/jump" : "other";
+    fprintf(f, "    class    %s\n", cls);
+
+    fprintf(f, "    reads   ");
+    if (d->nreads == 0) fprintf(f, " none");
+    for (int i = 0; i < d->nreads; i++) fprintf(f, " $%u", d->reads[i]);
+    fprintf(f, "\n    writes  ");
+    if (d->has_write) fprintf(f, " $%u\n", d->write); else fprintf(f, " none\n");
+}
+
+static void explain_outcome(FILE *f, uint32_t prev_pc, uint32_t pc, int known) {
+    uint32_t fallthrough = prev_pc + 4;
+    if (!known)
+        fprintf(f, "    outcome  unknown (end of trace)\n");
+    else if (pc == fallthrough)
+        fprintf(f, "    outcome  not taken: next PC 0x%08X is PC+4\n", pc);
+    else if (pc > fallthrough)
+        fprintf(f, "    outcome  taken forward: next PC 0x%08X is past PC+4 (0x%08X)\n", pc, fallthrough);
+    else
+        fprintf(f, "    outcome  taken backward: next PC 0x%08X is before PC+4 (0x%08X)\n", pc, fallthrough);
+}
+
 /* ---------- Statistics ---------- */
 
 static double pct(uint32_t part, uint32_t total) {
     return total ? part * 100.0 / total : 0.0;
 }
 
+static void usage(const char *prog) {
+    fprintf(stderr,
+        "Usage: %s [--explain] [trace_file] [stats_file]\n"
+        "  trace_file   input trace of '<PC> <instruction>' hex pairs (default trace.txt)\n"
+        "  stats_file   output statistics (default statistics.txt)\n"
+        "  --explain    also print each instruction's fields, bits, registers and branch outcome\n",
+        prog);
+}
+
 int main(int argc, char **argv) {
-    const char *in_path  = argc > 1 ? argv[1] : "trace.txt";
-    const char *out_path = argc > 2 ? argv[2] : "statistics.txt";
+    const char *paths[2] = {"trace.txt", "statistics.txt"};
+    int npaths = 0, explain_mode = 0;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--explain") == 0 || strcmp(argv[i], "-e") == 0) {
+            explain_mode = 1;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            usage(argv[0]);
+            return 0;
+        } else if (argv[i][0] == '-' && argv[i][1] != '\0') {
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            usage(argv[0]);
+            return 2;
+        } else if (npaths < 2) {
+            paths[npaths++] = argv[i];
+        } else {
+            usage(argv[0]);
+            return 2;
+        }
+    }
+    const char *in_path = paths[0], *out_path = paths[1];
 
     FILE *in = fopen(in_path, "r");
     FILE *out = fopen(out_path, "w");
@@ -142,8 +335,13 @@ int main(int argc, char **argv) {
     uint32_t reg_writes[32] = {0};
 
     while (fscanf(in, "%x %x", &pc, &instr) == 2) {
+        if (explain_mode && total > 0) {
+            if (prev_is_ctrl) explain_outcome(stdout, prev_pc, pc, 1);
+            fputc('\n', stdout);
+        }
         total++;
         Decoded d = decode(instr);
+        if (explain_mode) explain(stdout, pc, instr, &d);
 
         if (d.type == TYPE_R) r_type++;
         else if (d.type == TYPE_J) j_type++;
@@ -169,6 +367,12 @@ int main(int argc, char **argv) {
     }
 
     fclose(in);
+
+    if (explain_mode && total > 0) {
+        if (prev_is_ctrl) explain_outcome(stdout, prev_pc, 0, 0);
+        printf("\nDecoded %u instruction%s; statistics written to %s\n",
+               total, total == 1 ? "" : "s", out_path);
+    }
 
     fprintf(out, "insts: %u\n", total);
     fprintf(out, "r-type: %u\n", r_type);
