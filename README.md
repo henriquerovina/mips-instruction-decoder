@@ -1,48 +1,188 @@
-# Trace‑Driven MIPS Instruction Decoder 🖥️
+<div align="center">
 
-A C program that parses a dynamic MIPS instruction trace using **only bitwise operations** to decode instructions and report execution statistics.
+# 🖥️ MIPS Instruction Decoder
 
-### 📍 Purpose  
-Built for a computer architecture course to model the decode stage of a MIPS processor. Reads a trace of already‑executed `<PC, instruction>` pairs, reconstructs control flow by comparing consecutive PCs, and generates a formatted statistics file.
+**See how a MIPS instruction turns from 32 bits into real work, one shift and mask at a time.**
 
-### ✨ Key Features  
-* **Bitwise‑only decoding** – a single `decode()` extracts opcode, funct, rs, rt, rd, shamt, immediate, and jump target using shifts and masks (no string parsing), and records each instruction's class and register reads/writes.  
-* **Dynamic branch analysis** – classifies each branch/jump as forward taken, backward taken, or not taken.  
-* **Full statistics** – counts R/I/J‑type instructions; percentages of loads, stores, arithmetic; and read/write counts for all 32 registers.  
-* **Exact output format** – produces `statistics.txt` matching the project specification.
+A small terminal program that reads a trace of executed MIPS instructions, decodes each one using only bitwise operations, and reports what the program actually did: instruction mix, branch behavior and register traffic.
 
-### 🛠️ Tech Stack  
-* **Language:** C (C99)  
-* **Libraries:** `stdio.h`, `stdint.h`  
-* **Operations:** Bitwise shifts, AND, OR, masks
+[![CI](https://github.com/henriquerovina/mips-instruction-decoder/actions/workflows/ci.yml/badge.svg)](https://github.com/henriquerovina/mips-instruction-decoder/actions/workflows/ci.yml)
+![C](https://img.shields.io/badge/C-C99-00599C?logo=c&logoColor=white)
+![CMake](https://img.shields.io/badge/build-gcc%20%7C%20CMake-064F8C?logo=cmake&logoColor=white)
+![Runs in](https://img.shields.io/badge/runs%20in-the%20terminal-4EAA25?logo=gnubash&logoColor=white)
 
-### 🚀 How to Run
-1. **Compile:**
-   ```bash
-   gcc -std=c99 -o decoder decoder.c
-   ```
-2. **Execute** (reads `trace.txt`, writes `statistics.txt`; optionally pass other paths):
-   ```bash
-   ./decoder [trace_file] [stats_file]
-   ```
-3. **View Results:**
-   ```bash
-   cat statistics.txt
-   ```
+</div>
 
-### 📐 Statistic Definitions
-* **Branch outcome** is judged by the PC of the *next* trace line: equal to `PC+4` is not taken, higher is forward taken, lower is backward taken. Applies to conditional branches, `j`, `jal`, `jr`, and `jalr`.
-* **fwd-taken / bkw-taken / not-taken / loads / stores / arith** are percentages of *all* instructions in the trace (not of branches only).
-* **The last instruction** in the trace has no following PC, so it is not counted in the branch statistics.
+---
+
+## 🎯 Why this exists
+
+I started this project while taking a computer architecture class. Assembly and binary encodings felt abstract until I had to write the code that takes a raw 32-bit number like `0x00431020` and works out, by hand, that it means `add $2, $2, $3`.
+
+This program is that exercise made reusable. It is meant to help you understand how assembly code and MIPS work under the hood: where the opcode lives, how registers are encoded, and what a branch looks like in a stream of program counters. Everything is plain C with no libraries doing the work for you, so the whole decode stage fits in one readable file ([decoder.c](decoder.c)).
+
+## 🔍 One instruction, decoded
+
+Take `0x00431020`. A MIPS instruction is 32 bits split into fields, and the decoder pulls each one out with a shift and a mask:
+
+```
+ 31      26 25    21 20    16 15    11 10     6 5      0
+┌──────────┬────────┬────────┬────────┬────────┬────────┐
+│  opcode  │   rs   │   rt   │   rd   │ shamt  │ funct  │   R-type
+│  000000  │ 00010  │ 00011  │ 00010  │ 00000  │ 100000 │
+└──────────┴────────┴────────┴────────┴────────┴────────┘
+```
+
+```c
+op    = (instr >> 26) & 0x3F;   // 0x00 → R-type, look at funct
+rs    = (instr >> 21) & 0x1F;   // 2
+rt    = (instr >> 16) & 0x1F;   // 3
+rd    = (instr >> 11) & 0x1F;   // 2
+funct =  instr        & 0x3F;   // 0x20 → add
+```
+
+So this is `add $2, $2, $3`: it reads `$2` and `$3` and writes `$2`. The decoder records exactly that in its register statistics. The same walkthrough for three more instructions is in [manual_proof.txt](manual_proof.txt).
+
+I-type instructions swap the last three fields for a 16-bit immediate, and J-type instructions use a 26-bit jump target:
+
+| Type | Layout (high bit to low bit) | Examples |
+| --- | --- | --- |
+| **R** | `opcode(6) rs(5) rt(5) rd(5) shamt(5) funct(6)` | `add`, `sll`, `jr`, `mult` |
+| **I** | `opcode(6) rs(5) rt(5) immediate(16)` | `addi`, `lw`, `sw`, `beq`, `lui` |
+| **J** | `opcode(6) target(26)` | `j`, `jal` |
+
+## ✨ What it does
+
+| Feature | What you get |
+| --- | --- |
+| **Bitwise-only decoding** | Opcode, funct, `rs`, `rt`, `rd`, shamt, immediate and jump target extracted with shifts and masks, never string parsing. |
+| **Instruction mix** | How many R-type, I-type and J-type instructions the trace contained. |
+| **Load, store and arithmetic share** | The percentage of the trace that touched memory or did arithmetic. |
+| **Branch behavior** | Each branch or jump classed as forward taken, backward taken or not taken, by comparing it to the next PC in the trace. |
+| **Register traffic** | How many times each of the 32 registers was read and written. |
+| **Real MIPS semantics** | Shifts read only `rt`, `lui` reads nothing, `jr` writes nothing, `jal` and `bgezal`-style branches write `$31`, `mult`/`div` write no general register. |
+
+## ▶ Quick start
+
+**Prerequisites:** a C compiler (`gcc` or `clang`). CMake is optional.
+
+```bash
+gcc -std=c99 -o decoder decoder.c
+./decoder                       # reads trace.txt, writes statistics.txt
+cat statistics.txt
+```
+
+Or pass your own files:
+
+```bash
+./decoder [trace_file] [stats_file]
+```
+
+With CMake:
+
+```bash
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+```
+
+### Input: the trace
+
+Each line of `trace.txt` is `<PC> <instruction>` in hex, one executed instruction per line, in the order they ran. The included sample is a tiny program with a not-taken branch, two jumps, a load and a store. The mnemonics on the right are added here for reading and are not part of the file:
+
+```
+00000000 20020005     addi $2, $0, 5
+00000004 20030000     addi $3, $0, 0
+00000008 00431020     add  $2, $2, $3
+0000000C 14600001     bne  $3, $0, +1
+00000010 0800001C     j    0x1C
+0000001C 8C040000     lw   $4, 0($0)
+00000020 AC050004     sw   $5, 4($0)
+00000024 08000000     j    0x0
+```
+
+### Output: `statistics.txt`
+
+```
+insts: 8
+r-type: 1
+i-type: 5
+j-type: 2
+fwd-taken: 12.500000
+bkw-taken: 0.000000
+not-taken: 12.500000
+loads: 12.500000
+stores: 12.500000
+arith: 37.500000
+reg-0: 5 0
+reg-1: 0 0
+reg-2: 1 2
+reg-3: 2 1
+...
+```
+
+Each `reg-N` line is `reads writes` for register `$N`. In the sample, `$0` is read 5 times (by the `addi`s, the `bne`, the `lw` and the `sw`) and never written, and `$2` is written twice.
+
+## 🏗 How it works
+
+```mermaid
+flowchart LR
+    T[trace.txt<br/>PC + instruction] --> R[fscanf<br/>read hex pairs]
+    R --> D[decode<br/>shifts and masks]
+    D --> S[Decoded struct<br/>fields, class,<br/>reads and writes]
+    S --> C[Counters<br/>types, mix, registers]
+    R --> B[Branch check<br/>compare with next PC]
+    C --> O[statistics.txt]
+    B --> O
+```
+
+`decode()` turns an instruction word into a `Decoded` struct: the raw fields, its class (load, store, arithmetic, branch or jump) and exactly which registers it reads and writes. The main loop only counts what the struct says, so the MIPS rules live in one place.
+
+## 🧠 Design decisions
+
+| Decision | Reason |
+| --- | --- |
+| Bitwise operations only | That is the point of the exercise: you see exactly where each field sits in the 32 bits. |
+| One `decode()` function and a struct | Per-instruction register rules sit in two small `switch` tables instead of being scattered across helper functions. |
+| Branch outcome comes from the next PC | A trace of executed instructions already shows what happened: `PC+4` means not taken, higher means forward, lower means backward. |
+| Percentages are shares of all instructions | A simple, consistent denominator. They are not shares of branches only. |
+| Optional `argv` paths with defaults | `./decoder` works with no arguments, but any trace can be passed in. |
+| Test expectations come from hand-written annotations | They are generated by [tests/gen_cases.py](tests/gen_cases.py) from per-instruction notes taken from the MIPS reference, not from the decoder, so the tests do not just agree with the code they check. |
+
+### Statistic definitions
+
+* **Branch outcome** applies to conditional branches, `j`, `jal`, `jr` and `jalr`, judged by the PC of the next trace line.
+* **The last instruction** in a trace has no next PC, so it is left out of the branch statistics.
 * **No delay slots:** the trace is assumed to go straight from a branch to its destination or to `PC+4`.
-* **Loads** are `lb lh lw lbu lhu`; **stores** are `sb sh sw`. **Arith** is `add`–`nor`, `slt`, `sltu`, and `addi addiu slti sltiu andi ori xori`. Shifts, `lui`, and `mult`/`div` are not arithmetic.
-* **Register counts** include writes to `$0`. Unknown opcodes (e.g. coprocessor) touch no registers.
+* **Loads** are `lb lh lw lbu lhu`. **Stores** are `sb sh sw`.
+* **Arithmetic** is `add` through `nor`, `slt`, `sltu`, and `addi addiu slti sltiu andi ori xori`. Shifts, `lui` and `mult`/`div` are not counted.
+* **Register counts** include writes to `$0`. Unknown opcodes (for example coprocessor instructions) touch no registers.
 
-### 🧪 Tests
+## 🧪 Tests
+
 ```bash
 tests/run_tests.sh
 ```
-Each directory in `tests/cases/` holds a `trace.txt` and the expected `statistics.txt`. Most expected files are generated by `tests/gen_cases.py` from hand-written per-instruction annotations (not from the decoder itself).
 
-### 📝 Manual Decoding Proof
-See `manual_proof.txt` in the repository for a step‑by‑step bitwise extraction of opcode, rs, rt, rd, and immediate fields from three sample instructions.
+Each folder in `tests/cases/` holds a `trace.txt` and the expected `statistics.txt`. The cases cover the original sample, a loop with a backward branch, `jr`/shift/`lui`, calls (`jal`, `jalr`, `bgezal`, `bltzal`), `mult`/`div` and HI/LO moves, unaligned memory operations, and conditional branches with an unknown coprocessor opcode. GitHub Actions runs them on Ubuntu and macOS for every push.
+
+## 📂 Project structure
+
+```
+mips-instruction-decoder/
+├── decoder.c             # decode() and the statistics loop
+├── trace.txt             # sample input trace
+├── manual_proof.txt      # field-by-field hand decode of three instructions
+├── CMakeLists.txt        # optional CMake build with ctest
+├── tests/
+│   ├── run_tests.sh      # builds the decoder and diffs every case
+│   ├── gen_cases.py      # generates cases from per-instruction annotations
+│   └── cases/            # trace.txt + expected.txt per case
+└── .github/workflows/    # CI
+```
+
+## 🛠 Tech stack
+
+C99 with only `stdio.h` and `stdint.h`. The build uses `gcc`, `clang` or CMake, and the tests use a POSIX shell and Python 3.
+
+## 👤 Author
+
+Built by [Henrique Oliveira](https://github.com/henriquerovina), as a way to learn how computer architecture works by building it.
