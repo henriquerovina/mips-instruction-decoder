@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Regression tests (plain gcc/cc build)
+        run: tests/run_tests.sh
+
+      - name: Expected outputs are in sync with the generator
+        run: |
+          python3 tests/gen_cases.py
+          git diff --exit-code tests/
+
+      - name: CMake build and ctest
+        run: |
+          cmake -S . -B build
+          cmake --build build
+          ctest --test-dir build --output-on-failure
