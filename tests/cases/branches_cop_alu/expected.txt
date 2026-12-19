@@ -1,0 +1,42 @@
+insts: 7
+r-type: 1
+i-type: 6
+j-type: 0
+fwd-taken: 28.571429
+bkw-taken: 0.000000
+not-taken: 14.285714
+loads: 0.000000
+stores: 0.000000
+arith: 42.857143
+reg-0: 0 0
+reg-1: 1 0
+reg-2: 1 0
+reg-3: 1 0
+reg-4: 1 0
+reg-5: 1 1
+reg-6: 1 0
+reg-7: 0 1
+reg-8: 0 1
+reg-9: 1 0
+reg-10: 1 0
+reg-11: 0 0
+reg-12: 0 0
+reg-13: 0 0
+reg-14: 0 0
+reg-15: 0 0
+reg-16: 0 0
+reg-17: 0 0
+reg-18: 0 0
+reg-19: 0 0
+reg-20: 0 0
+reg-21: 0 0
+reg-22: 0 0
+reg-23: 0 0
+reg-24: 0 0
+reg-25: 0 0
+reg-26: 0 0
+reg-27: 0 0
+reg-28: 0 0
+reg-29: 0 0
+reg-30: 0 0
+reg-31: 0 0
