@@ -1,98 +1,139 @@
 #include <stdio.h>
 #include <stdint.h>
 
-// Helper functions to classify instructions
+/* ---------- Decoding ---------- */
 
-int is_branch_or_jump(uint32_t instr) {
-    uint32_t op = (instr >> 26) & 0x3F;
-    // Branches: beq, bne, blez, bgtz, and REGIMM (bltz, bgez, etc.)
-    if (op == 0x04 || op == 0x05 || op == 0x06 || op == 0x07) return 1;
-    if (op == 0x01) return 1;          // REGIMM
-    // Jumps: j, jal
-    if (op == 0x02 || op == 0x03) return 1;
-    return 0;
-}
+typedef enum { TYPE_R, TYPE_I, TYPE_J } InstrType;
 
-int is_load(uint32_t instr) {
-    uint32_t op = (instr >> 26) & 0x3F;
-    return (op == 0x20 || op == 0x21 || op == 0x23 || op == 0x24 || op == 0x25);
-}
+typedef struct {
+    uint32_t op, rs, rt, rd, shamt, funct;
+    uint32_t imm;      /* 16-bit immediate, zero-extended */
+    uint32_t target;   /* 26-bit jump field */
+    InstrType type;
 
-int is_store(uint32_t instr) {
-    uint32_t op = (instr >> 26) & 0x3F;
-    return (op == 0x28 || op == 0x29 || op == 0x2B);
-}
+    /* Classes used for the percentage statistics */
+    int is_load, is_store, is_arith;
+    int is_ctrl;       /* branch or jump: next PC tells us if it was taken */
 
-int is_arithmetic(uint32_t instr) {
-    uint32_t op = (instr >> 26) & 0x3F;
-    if (op == 0) {  // R-type
-        uint32_t funct = instr & 0x3F;
-        // Common arithmetic R-type instructions
-        return (funct >= 0x20 && funct <= 0x27) ||  // add, addu, sub, subu, and, or, xor, nor
-               funct == 0x2A || funct == 0x2B;      // slt, sltu
-    }
-    // I-type arithmetic: addi, addiu, slti, sltiu, andi, ori, xori
-    return (op == 0x08 || op == 0x09 || op == 0x0A || op == 0x0B ||
-            op == 0x0C || op == 0x0D || op == 0x0E);
-}
+    /* Register traffic (writes to $0 are counted, as in the original spec) */
+    int nreads;
+    uint32_t reads[2];
+    int has_write;
+    uint32_t write;
+} Decoded;
 
-void update_register_stats(uint32_t instr, uint32_t reads[32], uint32_t writes[32]) {
-    uint32_t op = (instr >> 26) & 0x3F;
-    uint32_t rs = (instr >> 21) & 0x1F;
-    uint32_t rt = (instr >> 16) & 0x1F;
-    uint32_t rd = (instr >> 11) & 0x1F;
+static void add_read(Decoded *d, uint32_t reg) { d->reads[d->nreads++] = reg; }
+static void set_write(Decoded *d, uint32_t reg) { d->has_write = 1; d->write = reg; }
 
-    if (op == 0) {  // R-type
-        reads[rs]++;
-        reads[rt]++;
-        writes[rd]++;   // even if rd == 0, count it (spec does not exclude)
-    }
-    else if (op == 2) {  // j
-        // no register access
-    }
-    else if (op == 3) {  // jal
-        writes[31]++;    // $ra
-    }
-    else {  // I-type
-        if (is_load(instr)) {
-            reads[rs]++;
-            writes[rt]++;
-        }
-        else if (is_store(instr)) {
-            reads[rs]++;
-            reads[rt]++;
-        }
-        else if (op == 0x04 || op == 0x05) {  // beq, bne
-            reads[rs]++;
-            reads[rt]++;
-        }
-        else if (op == 0x06 || op == 0x07) {  // blez, bgtz
-            reads[rs]++;
-        }
-        else if (op == 0x01) {  // REGIMM (bltz, bgez, etc.)
-            reads[rs]++;
-            // Some REGIMM instructions like bgezal write to $31, but for simplicity we skip.
-            // The spec example doesn't use them; if needed, you can add logic.
-        }
-        else {  // arithmetic I-type (addi, andi, etc.)
-            reads[rs]++;
-            writes[rt]++;
-        }
+static void decode_rtype(Decoded *d) {
+    uint32_t f = d->funct;
+
+    d->is_arith = (f >= 0x20 && f <= 0x27) || f == 0x2A || f == 0x2B;
+
+    switch (f) {
+        case 0x00: case 0x02: case 0x03:            /* sll, srl, sra */
+            add_read(d, d->rt); set_write(d, d->rd); break;
+        case 0x08:                                  /* jr */
+            add_read(d, d->rs); d->is_ctrl = 1; break;
+        case 0x09:                                  /* jalr */
+            add_read(d, d->rs); set_write(d, d->rd); d->is_ctrl = 1; break;
+        case 0x0C: case 0x0D:                       /* syscall, break */
+            break;
+        case 0x10: case 0x12:                       /* mfhi, mflo */
+            set_write(d, d->rd); break;
+        case 0x11: case 0x13:                       /* mthi, mtlo */
+            add_read(d, d->rs); break;
+        case 0x18: case 0x19: case 0x1A: case 0x1B: /* mult, multu, div, divu */
+            add_read(d, d->rs); add_read(d, d->rt); break;
+        default:                                    /* sllv/srlv/srav, add, sub, and, slt, ... */
+            add_read(d, d->rs); add_read(d, d->rt); set_write(d, d->rd); break;
     }
 }
 
-int main() {
-    FILE *in = fopen("trace.txt", "r");
-    FILE *out = fopen("statistics.txt", "w");
+static void decode_itype(Decoded *d) {
+    switch (d->op) {
+        case 0x04: case 0x05:                       /* beq, bne */
+            add_read(d, d->rs); add_read(d, d->rt); d->is_ctrl = 1; break;
+        case 0x06: case 0x07:                       /* blez, bgtz */
+            add_read(d, d->rs); d->is_ctrl = 1; break;
+        case 0x01:                                  /* REGIMM: bltz, bgez, bltzal, bgezal */
+            add_read(d, d->rs); d->is_ctrl = 1;
+            if (d->rt >= 0x10 && d->rt <= 0x13) set_write(d, 31);
+            break;
+
+        case 0x08: case 0x09: case 0x0A: case 0x0B: /* addi, addiu, slti, sltiu */
+        case 0x0C: case 0x0D: case 0x0E:            /* andi, ori, xori */
+            d->is_arith = 1;
+            add_read(d, d->rs); set_write(d, d->rt); break;
+        case 0x0F:                                  /* lui */
+            set_write(d, d->rt); break;
+
+        case 0x20: case 0x21: case 0x23: case 0x24: case 0x25: /* lb, lh, lw, lbu, lhu */
+            d->is_load = 1;
+            add_read(d, d->rs); set_write(d, d->rt); break;
+        case 0x22: case 0x26:                       /* lwl, lwr (merge into rt) */
+            add_read(d, d->rs); add_read(d, d->rt); set_write(d, d->rt); break;
+        case 0x30:                                  /* ll */
+            add_read(d, d->rs); set_write(d, d->rt); break;
+
+        case 0x28: case 0x29: case 0x2B:            /* sb, sh, sw */
+            d->is_store = 1;
+            add_read(d, d->rs); add_read(d, d->rt); break;
+        case 0x2A: case 0x2E:                       /* swl, swr */
+            add_read(d, d->rs); add_read(d, d->rt); break;
+        case 0x38:                                  /* sc (writes success flag to rt) */
+            add_read(d, d->rs); add_read(d, d->rt); set_write(d, d->rt); break;
+
+        default:                                    /* coprocessor / unknown: no GPR traffic */
+            break;
+    }
+}
+
+static Decoded decode(uint32_t instr) {
+    Decoded d = {0};
+    d.op     = (instr >> 26) & 0x3F;
+    d.rs     = (instr >> 21) & 0x1F;
+    d.rt     = (instr >> 16) & 0x1F;
+    d.rd     = (instr >> 11) & 0x1F;
+    d.shamt  = (instr >> 6)  & 0x1F;
+    d.funct  = instr & 0x3F;
+    d.imm    = instr & 0xFFFF;
+    d.target = instr & 0x03FFFFFF;
+
+    if (d.op == 0) {
+        d.type = TYPE_R;
+        decode_rtype(&d);
+    } else if (d.op == 2 || d.op == 3) {
+        d.type = TYPE_J;
+        d.is_ctrl = 1;
+        if (d.op == 3) set_write(&d, 31);           /* jal writes $ra */
+    } else {
+        d.type = TYPE_I;
+        decode_itype(&d);
+    }
+    return d;
+}
+
+/* ---------- Statistics ---------- */
+
+static double pct(uint32_t part, uint32_t total) {
+    return total ? part * 100.0 / total : 0.0;
+}
+
+int main(int argc, char **argv) {
+    const char *in_path  = argc > 1 ? argv[1] : "trace.txt";
+    const char *out_path = argc > 2 ? argv[2] : "statistics.txt";
+
+    FILE *in = fopen(in_path, "r");
+    FILE *out = fopen(out_path, "w");
     if (!in || !out) {
         fprintf(stderr, "Error opening files.\n");
         return 1;
     }
 
     uint32_t pc, instr;
-    uint32_t prev_pc = 0, prev_instr = 0;
-    int prev_is_bj = 0;
-    int first = 1;
+    uint32_t prev_pc = 0;
+    int prev_is_ctrl = 0;
 
     uint32_t total = 0, r_type = 0, i_type = 0, j_type = 0;
     uint32_t fwd_taken = 0, bkw_taken = 0, not_taken = 0;
@@ -102,60 +143,43 @@ int main() {
 
     while (fscanf(in, "%x %x", &pc, &instr) == 2) {
         total++;
+        Decoded d = decode(instr);
 
-        // Count instruction types
-        uint32_t op = (instr >> 26) & 0x3F;
-        if (op == 0) {
-            r_type++;
-        } else if (op == 2 || op == 3) {
-            j_type++;
-        } else {
-            i_type++;
+        if (d.type == TYPE_R) r_type++;
+        else if (d.type == TYPE_J) j_type++;
+        else i_type++;
+
+        loads  += d.is_load;
+        stores += d.is_store;
+        arith  += d.is_arith;
+
+        for (int i = 0; i < d.nreads; i++) reg_reads[d.reads[i]]++;
+        if (d.has_write) reg_writes[d.write]++;
+
+        /* The previous control instruction is resolved by this instruction's PC. */
+        if (prev_is_ctrl) {
+            uint32_t fallthrough = prev_pc + 4;
+            if (pc == fallthrough)      not_taken++;
+            else if (pc > fallthrough)  fwd_taken++;
+            else                        bkw_taken++;
         }
 
-        // Count loads, stores, arithmetic
-        if (is_load(instr)) loads++;
-        if (is_store(instr)) stores++;
-        if (is_arithmetic(instr)) arith++;
-
-        // Update register stats
-        update_register_stats(instr, reg_reads, reg_writes);
-
-        // Branch/jump taken detection (compare with next PC)
-        if (!first) {
-            if (prev_is_bj) {
-                uint32_t next_pc = pc;
-                uint32_t prev_next = prev_pc + 4;
-                if (next_pc == prev_next) {
-                    not_taken++;
-                } else if (next_pc > prev_next) {
-                    fwd_taken++;
-                } else {
-                    bkw_taken++;
-                }
-            }
-        }
-
-        // Save for next iteration
         prev_pc = pc;
-        prev_instr = instr;
-        prev_is_bj = is_branch_or_jump(instr);
-        first = 0;
+        prev_is_ctrl = d.is_ctrl;
     }
 
     fclose(in);
 
-    // Write output exactly as required
     fprintf(out, "insts: %u\n", total);
     fprintf(out, "r-type: %u\n", r_type);
     fprintf(out, "i-type: %u\n", i_type);
     fprintf(out, "j-type: %u\n", j_type);
-    fprintf(out, "fwd-taken: %.6f\n", (total ? (fwd_taken * 100.0 / total) : 0));
-    fprintf(out, "bkw-taken: %.6f\n", (total ? (bkw_taken * 100.0 / total) : 0));
-    fprintf(out, "not-taken: %.6f\n", (total ? (not_taken * 100.0 / total) : 0));
-    fprintf(out, "loads: %.6f\n", (total ? (loads * 100.0 / total) : 0));
-    fprintf(out, "stores: %.6f\n", (total ? (stores * 100.0 / total) : 0));
-    fprintf(out, "arith: %.6f\n", (total ? (arith * 100.0 / total) : 0));
+    fprintf(out, "fwd-taken: %.6f\n", pct(fwd_taken, total));
+    fprintf(out, "bkw-taken: %.6f\n", pct(bkw_taken, total));
+    fprintf(out, "not-taken: %.6f\n", pct(not_taken, total));
+    fprintf(out, "loads: %.6f\n", pct(loads, total));
+    fprintf(out, "stores: %.6f\n", pct(stores, total));
+    fprintf(out, "arith: %.6f\n", pct(arith, total));
 
     for (int i = 0; i < 32; i++) {
         fprintf(out, "reg-%d: %u %u\n", i, reg_reads[i], reg_writes[i]);
