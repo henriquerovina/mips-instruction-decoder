@@ -1,0 +1,12 @@
+# Build output
+decoder
+build/
+cmake-build-*/
+
+# Program output (trace.txt is the input and stays tracked)
+statistics.txt
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
