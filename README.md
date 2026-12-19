@@ -243,4 +243,4 @@ C99 with only `stdio.h` and `stdint.h`. The build uses `gcc`, `clang` or CMake, 
 
 ## 👤 Author
 
-Built by [Henrique Oliveira](https://github.com/henriquerovina), as a way to learn how computer architecture works by building it.
+Built by [Henrique Rovina](https://github.com/henriquerovina), as a way to learn how computer architecture works by building it.
