@@ -1,0 +1,6 @@
+0x00000008  00431020  add $2, $2, $3
+    R-type   opcode=0x00 rs=2 rt=3 rd=2 shamt=0 funct=0x20
+    bits     000000 00010 00011 00010 00000 100000
+    class    arithmetic
+    reads    $2 $3
+    writes   $2

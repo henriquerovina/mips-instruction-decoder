@@ -30,5 +30,29 @@ for dir in "$root"/tests/cases/*/; do
   [ -f "$dir/explain.txt" ]   && check "$name" explain  "$dir/explain.txt"   "$work/$name/explain_body.txt"
   [ -f "$dir/mnemonics.txt" ] && check "$name" mnemonic "$dir/mnemonics.txt" "$work/$name/mnemonics_out.txt"
 done
+
+# ---- --decode command-line mode ----
+cli="$root/tests/cli"
+dec="$work/decoder"
+
+"$dec" --decode --pc 0x8 0x00431020 > "$work/d1.txt"
+check cli "decode single word" "$cli/decode_add.txt" "$work/d1.txt"
+
+"$dec" --decode --pc 0x00400000 14600001 0x0800001C 3C081001 | grep '^0x' > "$work/d2.txt"
+check cli "decode multiple words" "$cli/decode_multi_headers.txt" "$work/d2.txt"
+
+# expect_fail <label> <args...>: must exit 2 and print nothing on stdout
+expect_fail() {
+  label=$1; shift
+  out=$("$dec" "$@" 2>/dev/null); rc=$?
+  if [ "$rc" -eq 2 ] && [ -z "$out" ]; then echo "PASS  cli $label"; else echo "FAIL  cli $label (rc=$rc)"; fail=1; fi
+}
+expect_fail "no words"          --decode
+expect_fail "non-hex word"      --decode xyz
+expect_fail "word over 32 bits" --decode 0x1FFFFFFFF
+expect_fail "--pc without value" --decode --pc
+expect_fail "--pc without --decode" --pc 4
+expect_fail "unknown option"    --bogus
+
 rm -rf "$work"
 exit $fail

@@ -57,6 +57,7 @@ I-type instructions swap the last three fields for a 16-bit immediate, and J-typ
 | --- | --- |
 | **Bitwise-only decoding** | Opcode, funct, `rs`, `rt`, `rd`, shamt, immediate and jump target extracted with shifts and masks, never string parsing. |
 | **Explain mode** | `--explain` prints every instruction as assembly, then its fields, raw bits, registers touched and branch outcome. |
+| **Decode one word** | `--decode 0x00431020` explains a single instruction without needing a trace file. |
 | **Instruction mix** | How many R-type, I-type and J-type instructions the trace contained. |
 | **Load, store and arithmetic share** | The percentage of the trace that touched memory or did arithmetic. |
 | **Branch behavior** | Each branch or jump classed as forward taken, backward taken or not taken, by comparing it to the next PC in the trace. |
@@ -77,6 +78,12 @@ Or pass your own files, and add `--explain` to watch the decoding happen:
 
 ```bash
 ./decoder [--explain] [trace_file] [stats_file]
+```
+
+Or skip the trace and decode a single instruction word:
+
+```bash
+./decoder --decode 0x00431020
 ```
 
 With CMake:
@@ -126,6 +133,27 @@ and a branch, whose outcome is worked out from the next line of the trace:
 ```
 
 Branch targets are shown as absolute addresses (`PC + 4 + offset × 4`). `./decoder --help` lists the options.
+
+### 🔬 Decode a single instruction
+
+Got a hex word from your homework, a textbook or a debugger? `--decode` runs the same explanation on it directly, with no trace file and no `statistics.txt`:
+
+```bash
+./decoder --decode 0x8C040000
+```
+
+```
+0x00000000  8C040000  lw $4, 0($0)
+    I-type   opcode=0x23 rs=0 rt=4 imm=0x0000 (0)
+    bits     100011 00000 00100 0000000000000000
+    class    load
+    reads    $0
+    writes   $4
+```
+
+* Give several words to decode them in order: `./decoder --decode 20020005 00431020` (the `0x` prefix is optional).
+* Branch and jump targets depend on where the instruction sits, so add `--pc` to set the address of the first word: `./decoder --decode --pc 0x00400000 0x14600001`. Each further word is 4 bytes after the one before. The default is `0`.
+* Anything that is not a 32-bit hex word is rejected with a message and exit code 2.
 
 ### Output: `statistics.txt`
 
@@ -191,7 +219,7 @@ flowchart LR
 tests/run_tests.sh
 ```
 
-Each folder in `tests/cases/` holds a `trace.txt` and the expected `statistics.txt`. One case checks the assembly text `--explain` prints for about 25 instruction forms, and the sample trace has a full golden copy of the explain output. The cases cover the original sample, a loop with a backward branch, `jr`/shift/`lui`, calls (`jal`, `jalr`, `bgezal`, `bltzal`), `mult`/`div` and HI/LO moves, unaligned memory operations, and conditional branches with an unknown coprocessor opcode. GitHub Actions runs them on Ubuntu and macOS for every push.
+Each folder in `tests/cases/` holds a `trace.txt` and the expected `statistics.txt`. The `--decode` mode has its own checks (a golden output, several words with `--pc`, and the error cases). One case checks the assembly text `--explain` prints for about 25 instruction forms, and the sample trace has a full golden copy of the explain output. The cases cover the original sample, a loop with a backward branch, `jr`/shift/`lui`, calls (`jal`, `jalr`, `bgezal`, `bltzal`), `mult`/`div` and HI/LO moves, unaligned memory operations, and conditional branches with an unknown coprocessor opcode. GitHub Actions runs them on Ubuntu and macOS for every push.
 
 ## 📂 Project structure
 
@@ -202,7 +230,8 @@ mips-instruction-decoder/
 ├── manual_proof.txt      # field-by-field hand decode of three instructions
 ├── CMakeLists.txt        # optional CMake build with ctest
 ├── tests/
-│   ├── run_tests.sh      # builds the decoder and diffs every case
+│   ├── run_tests.sh      # builds the decoder and diffs every case and --decode check
+│   ├── cli/              # golden outputs for --decode
 │   ├── gen_cases.py      # generates cases from per-instruction annotations
 │   └── cases/            # trace.txt + expected.txt per case
 └── .github/workflows/    # CI

@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
+#include <ctype.h>
 
 /* ---------- Decoding ---------- */
 
@@ -288,19 +290,42 @@ static double pct(uint32_t part, uint32_t total) {
 static void usage(const char *prog) {
     fprintf(stderr,
         "Usage: %s [--explain] [trace_file] [stats_file]\n"
+        "       %s --decode [--pc ADDR] WORD [WORD...]\n"
         "  trace_file   input trace of '<PC> <instruction>' hex pairs (default trace.txt)\n"
         "  stats_file   output statistics (default statistics.txt)\n"
-        "  --explain    also print each instruction's fields, bits, registers and branch outcome\n",
-        prog);
+        "  --explain    also print each instruction's fields, bits, registers and branch outcome\n"
+        "  --decode     explain one or more hex instruction words and exit (no trace needed)\n"
+        "  --pc ADDR    address of the first --decode word, used for branch/jump targets (default 0)\n",
+        prog, prog);
+}
+
+/* Parses a hex word with an optional 0x prefix; returns 1 on success. */
+static int parse_hex32(const char *s, uint32_t *out) {
+    char *end;
+    if (!isxdigit((unsigned char)s[0])) return 0;
+    unsigned long long v = strtoull(s, &end, 16);
+    if (*end != '\0' || v > 0xFFFFFFFFull) return 0;
+    *out = (uint32_t)v;
+    return 1;
 }
 
 int main(int argc, char **argv) {
-    const char *paths[2] = {"trace.txt", "statistics.txt"};
-    int npaths = 0, explain_mode = 0;
+    const char *pos[argc > 0 ? argc : 1];
+    int npos = 0, explain_mode = 0, decode_mode = 0, have_pc = 0;
+    uint32_t base_pc = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--explain") == 0 || strcmp(argv[i], "-e") == 0) {
             explain_mode = 1;
+        } else if (strcmp(argv[i], "--decode") == 0 || strcmp(argv[i], "-d") == 0) {
+            decode_mode = 1;
+        } else if (strcmp(argv[i], "--pc") == 0) {
+            if (i + 1 >= argc || !parse_hex32(argv[i + 1], &base_pc)) {
+                fprintf(stderr, "--pc needs a hex address, e.g. --pc 0x00400000\n");
+                return 2;
+            }
+            have_pc = 1;
+            i++;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return 0;
@@ -308,14 +333,44 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             usage(argv[0]);
             return 2;
-        } else if (npaths < 2) {
-            paths[npaths++] = argv[i];
         } else {
+            pos[npos++] = argv[i];
+        }
+    }
+
+    if (have_pc && !decode_mode) {
+        fprintf(stderr, "--pc only applies together with --decode\n");
+        return 2;
+    }
+
+    if (decode_mode) {
+        uint32_t words[npos > 0 ? npos : 1];
+        if (npos == 0) {
+            fprintf(stderr, "--decode needs at least one hex instruction word\n");
             usage(argv[0]);
             return 2;
         }
+        for (int i = 0; i < npos; i++) {
+            if (!parse_hex32(pos[i], &words[i])) {
+                fprintf(stderr, "Not a 32-bit hex word: %s\n", pos[i]);
+                return 2;
+            }
+        }
+        for (int i = 0; i < npos; i++) {
+            uint32_t pc = base_pc + 4u * (uint32_t)i;
+            Decoded d = decode(words[i]);
+            if (i > 0) fputc('\n', stdout);
+            explain(stdout, pc, words[i], &d);
+        }
+        return 0;
     }
-    const char *in_path = paths[0], *out_path = paths[1];
+
+    if (npos > 2) {
+        usage(argv[0]);
+        return 2;
+    }
+    const char *in_path = npos > 0 ? pos[0] : "trace.txt";
+    const char *out_path = npos > 1 ? pos[1] : "statistics.txt";
 
     FILE *in = fopen(in_path, "r");
     FILE *out = fopen(out_path, "w");
