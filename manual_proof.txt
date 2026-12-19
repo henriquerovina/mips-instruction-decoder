@@ -14,10 +14,10 @@ Binary: 0000 0000 0100 0011 0001 0000 0010 0000
   opcode = (0x00431020 >> 26) & 0x3F = 0x00
   rs     = (0x00431020 >> 21) & 0x1F = 0x02
   rt     = (0x00431020 >> 16) & 0x1F = 0x03
-  rd     = (0x00431020 >> 11) & 0x1F = 0x10 (16)
+  rd     = (0x00431020 >> 11) & 0x1F = 0x02 (2)
   funct  = 0x00431020 & 0x3F = 0x20
-Since opcode=0 and funct=0x20, this is R-type "add". Operation: add $16, $2, $3.
-Reads $2 and $3, writes $16.
+Since opcode=0 and funct=0x20, this is R-type "add". Operation: add $2, $2, $3.
+Reads $2 and $3, writes $2.
 
 Instruction 3: PC=0x00000010, hex=0x0800001C
 Binary: 0000 1000 0000 0000 0000 0000 0001 1100
